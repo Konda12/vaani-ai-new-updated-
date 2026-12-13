@@ -1,0 +1,12 @@
+services:
+  vaaniflow:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_PATH: /app/data/vaaniflow.db
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+    volumes:
+      - vaaniflow_data:/app/data
+volumes:
+  vaaniflow_data:
