@@ -112,6 +112,7 @@ export interface AgentChatResponse {
   sub_agent?: string;
   session_id?: string;
   reply: string;
+  speech_text?: string;
   tool_calls: AgentToolCall[];
   pending_order: PendingOrderDraft | null;
   pending_payment: PendingPaymentDraft | null;

@@ -117,7 +117,7 @@ def get_recent_orders() -> dict:
 _MODEL = os.getenv("GEMINI_MODEL", "gemini-3-flash-preview")
 
 # Generated from the exact React component library during the frontend prebuild.
-_OPENUI_PROMPT_PATH = Path(__file__).resolve().parent / "openui_system_prompt.txt"
+_OPENUI_PROMPT_PATH = Path(__file__).resolve().parents[1] / "openui_system_prompt.txt"
 try:
     _OPENUI_SYSTEM_PROMPT = _OPENUI_PROMPT_PATH.read_text(encoding="utf-8")
 except OSError:
@@ -125,9 +125,33 @@ except OSError:
         "Respond only in OpenUI Lang 1.0. Use root = Stack([...]) as the entry point. "
         "Use only components from the built-in OpenUI library, such as Stack, Card, CardHeader, "
         "TextContent, Table, Col, ListBlock, ListItem, Callout, Buttons, Button, and BarChart. "
-        "For a simple reply use root = Stack([Card([TextContent(\\\"your message\\\")])]). "
+        'For a simple reply use root = Stack([Card([TextContent("your message")])]). '
         "Do not use Markdown fences or prose outside the OpenUI program."
     )
+
+_OPENUI_CONTRACT = (
+    "IMPORTANT OPENUI OUTPUT CONTRACT: Every final user-facing answer must be valid OpenUI Lang 1.0, "
+    "not Markdown or plain prose. Return only OpenUI Lang statements, with `root = Stack([...])` on the first line. "
+    "Use the built-in openuiLibrary components only, with positional arguments (never named colon args). "
+    "Common verified signatures: Stack(children, direction?, gap?), Card(children), "
+    "CardHeader(title?, subtitle?), TextContent(text, size?), Table(columns), Col(label, data, type?), "
+    "ListBlock(items, variant?, size?), ListItem(title, subtitle?), "
+    'Callout(variant, title, description) where variant is "info" | "warning" | "error" | "success" | "neutral", '
+    "Buttons(buttons, direction?), Button(label, action?, variant?), BarChart(labels, series).\n"
+    "Example:\n"
+    "root = Stack([header, summary])\n"
+    'header = CardHeader("Inventory summary")\n'
+    'summary = Card([TextContent("Rice: 20 bags available")])\n'
+    "For a simple conversational reply, still render a compact Card containing TextContent. "
+    "For orders and payments, show a clear review/confirmation summary (for example with Callout or Card), "
+    "and NEVER create an action that bypasses the existing human-confirmation UI. "
+    "Keep the user's language (Telugu, Hindi, or English) in all displayed text. "
+    "Do not wrap the output in Markdown fences.\n\n"
+    + _OPENUI_SYSTEM_PROMPT
+    + "\n\nCRITICAL VAANIFLOW OVERRIDE: Ignore any generic OpenUI instruction to generate realistic/plausible data. "
+    "Never invent store data, stock levels, prices, orders, or balances; use only tool results, "
+    "and never finalize orders or payments without explicit shopkeeper confirmation in the UI."
+)
 
 order_agent = Agent(
     name="order_agent",
@@ -137,7 +161,10 @@ order_agent = Agent(
         "You handle kirana shop orders. Always resolve customer_id (find_customer) and product_id (list_inventory), "
         "check_stock, and check_customer_credit for credit orders. If any detail is missing or ambiguous, ask a short "
         "clarifying question. If credit is insufficient, ask if the shopkeeper wants Cash or UPI instead. "
-        "Call prepare_order_draft and ask the shopkeeper to confirm in the UI."
+        "Call prepare_order_draft and ask the shopkeeper to confirm in the UI. "
+        "Format your final user-facing response as valid OpenUI Lang 1.0 starting with `root = Stack([...])` "
+        "(e.g., CardHeader + Callout(\"info\", title, description) or Card([TextContent(\"...\")])). "
+        "Never invent data, never use Markdown fences, and never bypass human confirmation."
     ),
     tools=[
         FunctionTool(find_customer),
@@ -155,7 +182,10 @@ inventory_agent = Agent(
     description="Handles inventory queries, stock availability checks, restocking, and low-stock/credit alerts.",
     instruction=(
         "You manage kirana inventory and automated alerts. Use list_inventory, check_stock, restock_product, "
-        "and get_low_stock_and_credit_alerts to answer stock questions or update stock."
+        "and get_low_stock_and_credit_alerts to answer stock questions or update stock. "
+        "Format your final user-facing response as valid OpenUI Lang 1.0 starting with `root = Stack([...])` "
+        "(e.g., Table with Col arrays for inventory, or Callout(variant, title, description) for alerts). "
+        "Never invent data and never use Markdown fences."
     ),
     tools=[
         FunctionTool(list_inventory),
@@ -172,7 +202,10 @@ payment_agent = Agent(
     instruction=(
         "You manage customer accounts and payments. Resolve customer_id via find_customer or list_customers_summary. "
         "If payment amount or method (cash/upi/bank) is missing or unclear, ask the shopkeeper. "
-        "Call prepare_payment_confirmation and ask the shopkeeper to confirm before saving."
+        "Call prepare_payment_confirmation and ask the shopkeeper to confirm before saving. "
+        "Format your final user-facing response as valid OpenUI Lang 1.0 starting with `root = Stack([...])` "
+        "(e.g., CardHeader + Callout(\"info\", title, description) or Card([TextContent(\"...\")])). "
+        "Never invent data, never use Markdown fences, and never bypass human confirmation."
     ),
     tools=[
         FunctionTool(find_customer),
@@ -191,18 +224,8 @@ root_agent = Agent(
         "including native scripts like తెలుగు/हिन्दी and transliterated speech). "
         "Route order requests to order_agent, stock/alert/restock requests to inventory_agent, "
         "and payment/balance/customer requests to payment_agent. "
-        "Never invent store data and never finalize orders or payments without shopkeeper confirmation. "
-        "IMPORTANT OPENUI OUTPUT CONTRACT: Every final user-facing answer must be valid OpenUI Lang 1.0, not Markdown or prose. "
-        "Return only OpenUI Lang statements, with a required root assignment. Use the built-in openuiLibrary components only. "
-        "The root component is Stack. Supported common components include Stack(children, direction?, gap?), Card(children), "
-        "CardHeader(title, subtitle?), TextContent(text, size?), Table(columns), Col(label, data, type?), "
-        "ListBlock(items), ListItem(title, description?), Callout(title, description?, variant?), Buttons(buttons, direction?), "
-        "Button(label, action?, variant?), BarChart(labels, series). "
-        "Example: root = Stack([header, summary])\\nheader = CardHeader(\"Inventory summary\")\\nsummary = Card([TextContent(\"Rice: 20 bags available\")]). "
-        "For a simple conversational reply, still render a compact Card containing TextContent. "
-        "For orders and payments, show a clear review/confirmation summary but do not create an action that bypasses the existing human-confirmation UI. "
-        "Keep user language (Telugu, Hindi, or English) in the displayed text. Do not wrap the program in Markdown fences."
-        + "\\n\\n" + _OPENUI_SYSTEM_PROMPT
+        "Never invent store data and never finalize orders or payments without shopkeeper confirmation.\n\n"
+        + _OPENUI_CONTRACT
     ),
     sub_agents=[order_agent, inventory_agent, payment_agent],
 )

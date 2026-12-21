@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import uuid
@@ -210,6 +211,53 @@ def _extract_method(normalized: str) -> str | None:
     return None
 
 
+def _q(value: object) -> str:
+    return json.dumps(str(value), ensure_ascii=False)
+
+
+def _openui_card(message: str, title: str | None = None) -> str:
+    if title:
+        return (
+            "root = Stack([header, body])\n"
+            f"header = CardHeader({_q(title)})\n"
+            f"body = Card([TextContent({_q(message)})])"
+        )
+    return (
+        "root = Stack([body])\n"
+        f"body = Card([TextContent({_q(message)})])"
+    )
+
+
+def _openui_callout(variant: str, title: str, description: str) -> str:
+    safe_variant = variant if variant in ("info", "warning", "error", "success", "neutral") else "info"
+    return (
+        "root = Stack([notice])\n"
+        f"notice = Callout({_q(safe_variant)}, {_q(title)}, {_q(description)})"
+    )
+
+
+def _openui_alerts(alerts: list[dict], language: str) -> str:
+    if not alerts:
+        return _openui_callout("success", "Store Alerts", _msg(language, "alerts_healthy"))
+    lines = ["root = Stack([header, " + ", ".join(f"alert{i}" for i in range(len(alerts))) + "])"]
+    lines.append('header = CardHeader("Active Store Alerts")')
+    for i, a in enumerate(alerts):
+        variant = "error" if a.get("severity") == "high" else "warning"
+        lines.append(f"alert{i} = Callout({_q(variant)}, {_q(a['title'])}, {_q(a['message'])})")
+    return "\n".join(lines)
+
+
+def _openui_inventory_table(products: list[dict]) -> str:
+    names = json.dumps([p["name"] for p in products], ensure_ascii=False)
+    stocks = json.dumps([f"{p['stock']} {p['unit']}" for p in products], ensure_ascii=False)
+    prices = json.dumps([f"₹{p['price']:.2f}/{p['unit']}" for p in products], ensure_ascii=False)
+    return (
+        "root = Stack([header, tbl])\n"
+        'header = CardHeader("Current Inventory", "Live stock snapshot")\n'
+        f'tbl = Table([Col("Item", {names}), Col("Stock", {stocks}), Col("Price", {prices})])'
+    )
+
+
 def _fallback_agent_response(session_id: str, message: str, language: str, upstream_error: str) -> dict:
     """Multi-agent stateful fallback handling Telugu/Hindi/English STT and slot clarification."""
     normalized = _normalize_transcript(message)
@@ -217,12 +265,14 @@ def _fallback_agent_response(session_id: str, message: str, language: str, upstr
 
     if normalized in ("reset", "cancel", "clear", "start over"):
         _session_slots.pop(session_id, None)
+        speech = _msg(language, "cleared")
         return {
             "mode": "fallback",
             "agent": root_agent.name,
             "sub_agent": "vaaniflow_orchestrator",
             "session_id": session_id,
-            "reply": _msg(language, "cleared"),
+            "reply": _openui_card(speech),
+            "speech_text": speech,
             "tool_calls": [],
             "pending_order": None,
             "pending_payment": None,
@@ -235,7 +285,7 @@ def _fallback_agent_response(session_id: str, message: str, language: str, upstr
         _session_slots.pop(session_id, None)
         alerts = services.get_alerts()
         tool_calls.append({"name": "get_low_stock_and_credit_alerts", "result": {"count": len(alerts)}})
-        reply = (
+        speech = (
             _msg(language, "alerts_healthy")
             if not alerts
             else _msg(language, "alerts_header", lines="\n".join(f"• {a['title']}: {a['message']}" for a in alerts))
@@ -245,7 +295,8 @@ def _fallback_agent_response(session_id: str, message: str, language: str, upstr
             "agent": root_agent.name,
             "sub_agent": "inventory_agent",
             "session_id": session_id,
-            "reply": reply,
+            "reply": _openui_alerts(alerts, language),
+            "speech_text": speech,
             "tool_calls": tool_calls,
             "pending_order": None,
             "pending_payment": None,
@@ -283,16 +334,19 @@ def _fallback_agent_response(session_id: str, message: str, language: str, upstr
     if not slots and ("how many" in normalized or "stock" in normalized or "available" in normalized) and not (matched_customer and num_val):
         tool_calls.append({"name": "list_inventory", "result": {"product_count": len(products)}})
         if matched_product:
-            reply = _msg(language, "inventory_item", name=matched_product["name"], stock=matched_product["stock"], unit=matched_product["unit"], price=f"{matched_product['price']:.2f}")
+            speech = _msg(language, "inventory_item", name=matched_product["name"], stock=matched_product["stock"], unit=matched_product["unit"], price=f"{matched_product['price']:.2f}")
+            reply = _openui_card(speech, matched_product["name"])
         else:
             summary = ", ".join(f"{p['name']}: {p['stock']} {p['unit']}" for p in products)
-            reply = _msg(language, "inventory_all", summary=summary)
+            speech = _msg(language, "inventory_all", summary=summary)
+            reply = _openui_inventory_table(products)
         return {
             "mode": "fallback",
             "agent": root_agent.name,
             "sub_agent": "inventory_agent",
             "session_id": session_id,
             "reply": reply,
+            "speech_text": speech,
             "tool_calls": tool_calls,
             "pending_order": None,
             "pending_payment": None,
@@ -314,12 +368,14 @@ def _fallback_agent_response(session_id: str, message: str, language: str, upstr
         _session_slots[session_id] = slots
 
         if not slots.get("customer_id"):
+            speech = _msg(language, "ask_pay_customer")
             return {
                 "mode": "fallback",
                 "agent": root_agent.name,
                 "sub_agent": "payment_agent",
                 "session_id": session_id,
-                "reply": _msg(language, "ask_pay_customer"),
+                "reply": _openui_card(speech, "Payment"),
+                "speech_text": speech,
                 "tool_calls": tool_calls,
                 "pending_order": None,
                 "pending_payment": None,
@@ -329,12 +385,14 @@ def _fallback_agent_response(session_id: str, message: str, language: str, upstr
         if not slots.get("amount"):
             cust = services.get_customer(slots["customer_id"])
             due = cust["outstanding"] if cust else 0
+            speech = _msg(language, "ask_pay_amount", name=slots["customer_name"], due=f"{due:.2f}")
             return {
                 "mode": "fallback",
                 "agent": root_agent.name,
                 "sub_agent": "payment_agent",
                 "session_id": session_id,
-                "reply": _msg(language, "ask_pay_amount", name=slots["customer_name"], due=f"{due:.2f}"),
+                "reply": _openui_card(speech, "Payment Amount"),
+                "speech_text": speech,
                 "tool_calls": tool_calls,
                 "pending_order": None,
                 "pending_payment": None,
@@ -342,12 +400,14 @@ def _fallback_agent_response(session_id: str, message: str, language: str, upstr
                 "warning": upstream_error,
             }
         if not slots.get("method"):
+            speech = _msg(language, "ask_pay_method", amount=f"{slots['amount']:.2f}", name=slots["customer_name"])
             return {
                 "mode": "fallback",
                 "agent": root_agent.name,
                 "sub_agent": "payment_agent",
                 "session_id": session_id,
-                "reply": _msg(language, "ask_pay_method", amount=f"{slots['amount']:.2f}", name=slots["customer_name"]),
+                "reply": _openui_card(speech, "Payment Method"),
+                "speech_text": speech,
                 "tool_calls": tool_calls,
                 "pending_order": None,
                 "pending_payment": None,
@@ -368,20 +428,22 @@ def _fallback_agent_response(session_id: str, message: str, language: str, upstr
         }
         tool_calls.append({"name": "prepare_payment_confirmation", "result": pending_payment})
         _session_slots.pop(session_id, None)
+        speech = _msg(
+            language,
+            "confirm_payment",
+            name=cust["name"],
+            amount=f"{pending_payment['amount']:.2f}",
+            method=pending_payment["method"].upper(),
+            cur=f"{cust['outstanding']:.2f}",
+            proj=f"{pending_payment['projected_outstanding']:.2f}",
+        )
         return {
             "mode": "fallback",
             "agent": root_agent.name,
             "sub_agent": "payment_agent",
             "session_id": session_id,
-            "reply": _msg(
-                language,
-                "confirm_payment",
-                name=cust["name"],
-                amount=f"{pending_payment['amount']:.2f}",
-                method=pending_payment["method"].upper(),
-                cur=f"{cust['outstanding']:.2f}",
-                proj=f"{pending_payment['projected_outstanding']:.2f}",
-            ),
+            "reply": _openui_callout("info", "Confirm Payment", speech),
+            "speech_text": speech,
             "tool_calls": tool_calls,
             "pending_order": None,
             "pending_payment": pending_payment,
@@ -406,12 +468,14 @@ def _fallback_agent_response(session_id: str, message: str, language: str, upstr
         _session_slots[session_id] = slots
 
         if not slots.get("customer_id"):
+            speech = _msg(language, "ask_order_customer")
             return {
                 "mode": "fallback",
                 "agent": root_agent.name,
                 "sub_agent": "order_agent",
                 "session_id": session_id,
-                "reply": _msg(language, "ask_order_customer"),
+                "reply": _openui_card(speech, "New Order"),
+                "speech_text": speech,
                 "tool_calls": tool_calls,
                 "pending_order": None,
                 "pending_payment": None,
@@ -419,12 +483,14 @@ def _fallback_agent_response(session_id: str, message: str, language: str, upstr
                 "warning": upstream_error,
             }
         if not slots.get("product_id"):
+            speech = _msg(language, "ask_order_product", name=slots["customer_name"])
             return {
                 "mode": "fallback",
                 "agent": root_agent.name,
                 "sub_agent": "order_agent",
                 "session_id": session_id,
-                "reply": _msg(language, "ask_order_product", name=slots["customer_name"]),
+                "reply": _openui_card(speech, "Select Product"),
+                "speech_text": speech,
                 "tool_calls": tool_calls,
                 "pending_order": None,
                 "pending_payment": None,
@@ -433,12 +499,14 @@ def _fallback_agent_response(session_id: str, message: str, language: str, upstr
             }
         if not slots.get("quantity"):
             prod = services.get_product(slots["product_id"])
+            speech = _msg(language, "ask_order_qty", unit=prod["unit"], product=prod["name"], name=slots["customer_name"], stock=prod["stock"])
             return {
                 "mode": "fallback",
                 "agent": root_agent.name,
                 "sub_agent": "order_agent",
                 "session_id": session_id,
-                "reply": _msg(language, "ask_order_qty", unit=prod["unit"], product=prod["name"], name=slots["customer_name"], stock=prod["stock"]),
+                "reply": _openui_card(speech, "Order Quantity"),
+                "speech_text": speech,
                 "tool_calls": tool_calls,
                 "pending_order": None,
                 "pending_payment": None,
@@ -459,22 +527,24 @@ def _fallback_agent_response(session_id: str, message: str, language: str, upstr
             )
             tool_calls.append({"name": "prepare_order_draft", "result": draft})
             _session_slots.pop(session_id, None)
+            speech = _msg(
+                language,
+                "order_prepared",
+                order_id=draft["order_id"],
+                customer=draft["customer"],
+                qty=draft["quantity"],
+                unit=draft["unit"],
+                product=draft["product"],
+                amount=f"{draft['amount']:.2f}",
+                mode=payment_mode.upper(),
+            )
             return {
                 "mode": "fallback",
                 "agent": root_agent.name,
                 "sub_agent": "order_agent",
                 "session_id": session_id,
-                "reply": _msg(
-                    language,
-                    "order_prepared",
-                    order_id=draft["order_id"],
-                    customer=draft["customer"],
-                    qty=draft["quantity"],
-                    unit=draft["unit"],
-                    product=draft["product"],
-                    amount=f"{draft['amount']:.2f}",
-                    mode=payment_mode.upper(),
-                ),
+                "reply": _openui_callout("info", f"Confirm Order {draft['order_id']}", speech),
+                "speech_text": speech,
                 "tool_calls": tool_calls,
                 "pending_order": draft if draft.get("status") == "pending_confirmation" else None,
                 "pending_payment": None,
@@ -484,12 +554,14 @@ def _fallback_agent_response(session_id: str, message: str, language: str, upstr
         except services.BusinessError as exc:
             err_text = str(exc)
             if "Credit limit exceeded" in err_text:
+                speech = _msg(language, "credit_exceeded", err=err_text)
                 return {
                     "mode": "fallback",
                     "agent": root_agent.name,
                     "sub_agent": "order_agent",
                     "session_id": session_id,
-                    "reply": _msg(language, "credit_exceeded", err=err_text),
+                    "reply": _openui_callout("warning", "Credit Limit Exceeded", speech),
+                    "speech_text": speech,
                     "tool_calls": tool_calls,
                     "pending_order": None,
                     "pending_payment": None,
@@ -497,12 +569,14 @@ def _fallback_agent_response(session_id: str, message: str, language: str, upstr
                     "warning": upstream_error,
                 }
             _session_slots.pop(session_id, None)
+            speech = _msg(language, "order_rejected", err=err_text)
             return {
                 "mode": "fallback",
                 "agent": root_agent.name,
                 "sub_agent": "order_agent",
                 "session_id": session_id,
-                "reply": _msg(language, "order_rejected", err=err_text),
+                "reply": _openui_callout("error", "Order Rejected", speech),
+                "speech_text": speech,
                 "tool_calls": tool_calls,
                 "pending_order": None,
                 "pending_payment": None,
@@ -510,12 +584,14 @@ def _fallback_agent_response(session_id: str, message: str, language: str, upstr
                 "warning": upstream_error,
             }
 
+    speech = _msg(language, "help")
     return {
         "mode": "fallback",
         "agent": root_agent.name,
         "sub_agent": "vaaniflow_orchestrator",
         "session_id": session_id,
-        "reply": _msg(language, "help"),
+        "reply": _openui_card(speech, "VaaniFlow Assistant"),
+        "speech_text": speech,
         "tool_calls": tool_calls,
         "pending_order": None,
         "pending_payment": None,

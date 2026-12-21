@@ -131,6 +131,40 @@ const UI_STRINGS: Record<
 const money = (v: number) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(v || 0);
 
+function stripCodeFences(raw: string): string {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^```(?:openui(?:-lang)?|txt|text)?\s*\r?\n([\s\S]*?)\r?\n```$/i);
+  return match ? match[1].trim() : trimmed;
+}
+
+function getOpenUIProgram(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = stripCodeFences(raw);
+  return /^root\s*=/m.test(cleaned) ? cleaned : null;
+}
+
+function extractSpeechText(raw: string): string {
+  const program = getOpenUIProgram(raw);
+  if (!program) return raw;
+  const parts: string[] = [];
+  const regex = /(?:TextContent|CardHeader|Callout)\(([^)\n]*)\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(program)) !== null) {
+    const strMatches = m[1].match(/"((?:\\.|[^"\\])*)"/g) ?? [];
+    for (const quoted of strMatches) {
+      try {
+        const val = JSON.parse(quoted) as string;
+        if (!["info", "warning", "error", "success", "neutral", "small", "default", "large", "small-heavy", "large-heavy"].includes(val)) {
+          parts.push(val);
+        }
+      } catch {
+        // Ignore malformed string literal
+      }
+    }
+  }
+  return parts.length > 0 ? parts.join(". ") : "";
+}
+
 export function VoiceAssistant({ onOrderUpdated, compact = false }: VoiceAssistantProps) {
   const [language, setLanguage] = useState("en-IN");
   const ui = UI_STRINGS[language] ?? UI_STRINGS["en-IN"];
@@ -235,7 +269,7 @@ export function VoiceAssistant({ onOrderUpdated, compact = false }: VoiceAssista
         setPayMethodEdit(res.pending_payment.method);
         setPendingOrder(null);
       }
-      speakText(res.reply, language);
+      speakText(res.speech_text || extractSpeechText(res.reply), language);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Agent request failed";
       setTurns((prev) => [
@@ -432,11 +466,16 @@ export function VoiceAssistant({ onOrderUpdated, compact = false }: VoiceAssista
                 </span>
               )}
             </div>
-            {t.role === "assistant" && t.response?.reply.trimStart().startsWith("root =") ? (
-              <div className="bubble-text openui-response"><Renderer response={t.response.reply} library={library} /></div>
-            ) : (
-              <p className="bubble-text">{t.text}</p>
-            )}
+            {(() => {
+              const openuiProgram = t.role === "assistant" ? getOpenUIProgram(t.response?.reply ?? t.text) : null;
+              return openuiProgram ? (
+                <div className="bubble-text openui-response" data-openui-theme="light">
+                  <Renderer response={openuiProgram} library={library} />
+                </div>
+              ) : (
+                <p className="bubble-text">{t.text}</p>
+              );
+            })()}
             {t.response?.tool_calls && t.response.tool_calls.length > 0 && (
               <div className="tool-trace">
                 <Wrench size={12} />
