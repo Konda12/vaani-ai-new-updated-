@@ -1,6 +1,7 @@
 """Google ADK Multi-Agent System for VaaniFlow AI (Orchestrator + Order, Inventory, Payment sub-agents)."""
 import os
 import uuid
+from pathlib import Path
 from google.adk.agents import Agent
 from google.adk.tools import FunctionTool
 from .. import services
@@ -115,6 +116,19 @@ def get_recent_orders() -> dict:
 
 _MODEL = os.getenv("GEMINI_MODEL", "gemini-3-flash-preview")
 
+# Generated from the exact React component library during the frontend prebuild.
+_OPENUI_PROMPT_PATH = Path(__file__).resolve().parent / "openui_system_prompt.txt"
+try:
+    _OPENUI_SYSTEM_PROMPT = _OPENUI_PROMPT_PATH.read_text(encoding="utf-8")
+except OSError:
+    _OPENUI_SYSTEM_PROMPT = (
+        "Respond only in OpenUI Lang 1.0. Use root = Stack([...]) as the entry point. "
+        "Use only components from the built-in OpenUI library, such as Stack, Card, CardHeader, "
+        "TextContent, Table, Col, ListBlock, ListItem, Callout, Buttons, Button, and BarChart. "
+        "For a simple reply use root = Stack([Card([TextContent(\\\"your message\\\")])]). "
+        "Do not use Markdown fences or prose outside the OpenUI program."
+    )
+
 order_agent = Agent(
     name="order_agent",
     model=_MODEL,
@@ -188,6 +202,7 @@ root_agent = Agent(
         "For a simple conversational reply, still render a compact Card containing TextContent. "
         "For orders and payments, show a clear review/confirmation summary but do not create an action that bypasses the existing human-confirmation UI. "
         "Keep user language (Telugu, Hindi, or English) in the displayed text. Do not wrap the program in Markdown fences."
+        + "\\n\\n" + _OPENUI_SYSTEM_PROMPT
     ),
     sub_agents=[order_agent, inventory_agent, payment_agent],
 )
