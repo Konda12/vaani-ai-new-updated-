@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Bot, CheckCircle2, Mic, MicOff, RotateCcw, Send, Volume2, VolumeX, Wrench, XCircle } from "lucide-react";
 import { api } from "../api";
+import { Renderer } from "@openuidev/react-lang";
+import { library } from "../lib/openui";
 import type { AgentChatResponse, PendingOrderDraft, PendingPaymentDraft } from "../types";
 
 interface BrowserSpeechRecognitionResult {
@@ -430,7 +432,11 @@ export function VoiceAssistant({ onOrderUpdated, compact = false }: VoiceAssista
                 </span>
               )}
             </div>
-            <p className="bubble-text">{t.text}</p>
+            {t.role === "assistant" && t.response?.reply.trimStart().startsWith("root =") ? (
+              <div className="bubble-text openui-response"><Renderer response={t.response.reply} library={library} /></div>
+            ) : (
+              <p className="bubble-text">{t.text}</p>
+            )}
             {t.response?.tool_calls && t.response.tool_calls.length > 0 && (
               <div className="tool-trace">
                 <Wrench size={12} />
