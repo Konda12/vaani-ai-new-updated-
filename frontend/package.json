@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "prebuild": "npx @openuidev/cli@latest generate src/lib/openui.ts --out src/lib/openui-system-prompt.txt"
+    "prebuild": "npx @openuidev/cli@latest generate src/lib/openui.ts --out ../backend/vaaniflow/openui_system_prompt.txt"
   },
   "dependencies": {
     "lucide-react": "^0.469.0",
