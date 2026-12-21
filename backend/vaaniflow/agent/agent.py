@@ -177,7 +177,17 @@ root_agent = Agent(
         "including native scripts like తెలుగు/हिन्दी and transliterated speech). "
         "Route order requests to order_agent, stock/alert/restock requests to inventory_agent, "
         "and payment/balance/customer requests to payment_agent. "
-        "Never invent store data and never finalize orders or payments without shopkeeper confirmation."
+        "Never invent store data and never finalize orders or payments without shopkeeper confirmation. "
+        "IMPORTANT OPENUI OUTPUT CONTRACT: Every final user-facing answer must be valid OpenUI Lang 1.0, not Markdown or prose. "
+        "Return only OpenUI Lang statements, with a required root assignment. Use the built-in openuiLibrary components only. "
+        "The root component is Stack. Supported common components include Stack(children, direction?, gap?), Card(children), "
+        "CardHeader(title, subtitle?), TextContent(text, size?), Table(columns), Col(label, data, type?), "
+        "ListBlock(items), ListItem(title, description?), Callout(title, description?, variant?), Buttons(buttons, direction?), "
+        "Button(label, action?, variant?), BarChart(labels, series). "
+        "Example: root = Stack([header, summary])\\nheader = CardHeader(\"Inventory summary\")\\nsummary = Card([TextContent(\"Rice: 20 bags available\")]). "
+        "For a simple conversational reply, still render a compact Card containing TextContent. "
+        "For orders and payments, show a clear review/confirmation summary but do not create an action that bypasses the existing human-confirmation UI. "
+        "Keep user language (Telugu, Hindi, or English) in the displayed text. Do not wrap the program in Markdown fences."
     ),
     sub_agents=[order_agent, inventory_agent, payment_agent],
 )
